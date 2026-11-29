@@ -317,6 +317,28 @@ class TestSqliteAccountProfileFileLocation:
         with pytest.raises(ValueError):
             SqliteAccountInfo.get_user_account_info_path(profile='&@(*$')
 
+    @pytest.mark.parametrize('profile', ['work.prod', 'my.profile', 'a.b-c_d', 'v1.2'])
+    def test_dotted_profile_name_is_accepted(self, profile):
+        xdg_config_path = SqliteAccountInfo._get_xdg_config_path()
+        if xdg_config_path:
+            expected_path = (xdg_config_path, 'b2', f'db-{profile}.sqlite')
+        else:
+            expected_path = ('~', f'.b2db-{profile}.sqlite')
+
+        account_info_path = SqliteAccountInfo.get_user_account_info_path(profile=profile)
+        assert account_info_path == os.path.expanduser(os.path.join(*expected_path))
+
+    @pytest.mark.parametrize(
+        'profile',
+        ['../x', 'a/b', 'a\\b', '..', '.', '...', 'a/../b', 'ok/../../x', 'x' * 65],
+    )
+    def test_unsafe_profile_name_is_rejected(self, profile):
+        with pytest.raises(ValueError, match='Invalid profile name'):
+            SqliteAccountInfo.get_user_account_info_path(profile=profile)
+
+    def test_max_length_profile_name_is_accepted(self):
+        SqliteAccountInfo.get_user_account_info_path(profile='x' * 64)
+
     def test_profile_and_file_name_conflict(self):
         with pytest.raises(ValueError):
             SqliteAccountInfo.get_user_account_info_path(file_name='foo', profile='bar')
