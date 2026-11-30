@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "testing_types": [
+    {
+      "testing_type": "unit_testing",
+      "declarations": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "job": "test"
+        }
+      ],
+      "coverage_reports": [
+        {
+          "path": "coverage.xml",
+          "format": "cobertura"
+        }
+      ]
+    },
+    {
+      "testing_type": "integration_testing",
+      "declarations": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "job": "test"
+        }
+      ],
+      "coverage_reports": []
+    },
+    {
+      "testing_type": "compatibility_testing",
+      "declarations": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "job": "cli-compat"
+        }
+      ],
+      "coverage_reports": []
+    },
+    {
+      "testing_type": "build_verification",
+      "declarations": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "job": "build"
+        }
+      ],
+      "coverage_reports": []
+    }
+  ]
+}
