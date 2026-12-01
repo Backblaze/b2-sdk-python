@@ -173,6 +173,41 @@ class TestSyncMessages:
 
 
 class TestSyncDestinationContainment:
+    def test_download_preserves_source_mtime(self, api_and_bucket, tmp_path):
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(
+            b'content', 'a', file_info={'src_last_modified_millis': str(REMOTE_MTIME_MILLIS)}
+        )
+        target = tmp_path / 'a'
+        _download_action(bucket, version, target).do_action(bucket, None)
+        assert target.read_bytes() == b'content'
+        assert round(target.stat().st_mtime * 1000) == REMOTE_MTIME_MILLIS
+
+    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path):
+        from b2sdk.v3 import B2Folder, LocalFolder, Synchronizer
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        bucket.upload_bytes(b'replacement', 'subdir/a')
+        root = tmp_path / 'root'
+        subdir = root / 'subdir'
+        subdir.mkdir(parents=True)
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        protected = outside / 'a'
+        protected.write_bytes(b'original outside content')
+        actions = list(Synchronizer(max_workers=1)._make_folder_sync_actions(
+            B2Folder(bucket.name, '', bucket.api), LocalFolder(str(root)),
+            now_millis=2_000_000_000_000, reporter=mock.MagicMock(),
+        ))
+        assert len(actions) == 1
+        subdir.rmdir()
+        subdir.symlink_to(outside, target_is_directory=True)
+        with pytest.raises(UnsupportedFilename):
+            actions[0].do_action(bucket, None)
+        assert protected.read_bytes() == b'original outside content'
+        assert not (outside / 'a.b2.sync.tmp').exists()
+
     def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):
         _, bucket = api_and_bucket
         version = bucket.upload_bytes(b'replacement', 'a')
@@ -188,7 +223,7 @@ class TestSyncDestinationContainment:
         assert temporary.is_symlink()
         assert not (root / 'a').exists()
 
-    @pytest.mark.parametrize('operation', ['write', 'delete', 'temporary_write'])
+    @pytest.mark.parametrize('operation', ['write', 'delete', 'temporary_write', 'final_write'])
     def test_outside_destination_is_refused(self, api_and_bucket, tmp_path, operation):
         from b2sdk.v3 import (
             B2Folder,
@@ -206,7 +241,10 @@ class TestSyncDestinationContainment:
         outside.mkdir()
         protected = outside / 'a'
         protected.write_bytes(b'original outside content')
-        if operation == 'temporary_write':
+        if operation == 'final_write':
+            (root / 'a').symlink_to(protected)
+            remote_name = 'a'
+        elif operation == 'temporary_write':
             (root / 'a.b2.sync.tmp').symlink_to(protected)
             remote_name = 'a'
         else:
