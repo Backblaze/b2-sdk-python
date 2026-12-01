@@ -314,6 +314,11 @@ class B2DownloadAction(AbstractAction):
 
         :param bucket: a Bucket object
         :param reporter: a place to report errors
+
+        Destination revalidation is not atomic with pathname-based filesystem operations.
+        A concurrent directory swap between a check and an operation can still redirect a write
+        or replacement outside the destination. Descriptor-relative, no-follow traversal from
+        the destination root is required to close that remaining race.
         """
         self._validate_destination()
         self._ensure_directory_existence()
@@ -331,6 +336,7 @@ class B2DownloadAction(AbstractAction):
             file_version=self.source_path.selected_version,
         )
         temporary_created = False
+        directory_fd = None
         try:
             with contextlib.ExitStack() as exit_stack:
                 if progress_listener:
@@ -342,7 +348,16 @@ class B2DownloadAction(AbstractAction):
                 )
                 # Exclusive creation refuses a temporary path planted after destination validation.
                 self._validate_destination()
-                with open(download_path, 'xb+') as file:
+                if os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd:
+                    # Pin creation and cleanup to the same directory, even if it is renamed.
+                    directory_fd = os.open(
+                        os.path.dirname(download_path), os.O_RDONLY | os.O_DIRECTORY
+                    )
+                    opener = functools.partial(os.open, dir_fd=directory_fd)
+                    file_context = open(os.path.basename(download_path), 'xb+', opener=opener)
+                else:
+                    file_context = open(download_path, 'xb+')
+                with file_context as file:
                     temporary_created = True
                     downloaded_file.save(file)
                 self._validate_destination()
@@ -355,13 +370,19 @@ class B2DownloadAction(AbstractAction):
             if not temporary_created:
                 raise
             try:
-                self._validate_destination()
-                os.unlink(download_path)
+                if directory_fd is not None:
+                    os.unlink(os.path.basename(download_path), dir_fd=directory_fd)
+                else:
+                    self._validate_destination()
+                    os.unlink(download_path)
             except FileNotFoundError:
                 pass
             except (OSError, UnsupportedFilename):
                 logger.warning('Could not remove temporary sync download', exc_info=True)
             raise
+        finally:
+            if directory_fd is not None:
+                os.close(directory_fd)
 
     def do_report(self, bucket: Bucket, reporter: ProgressReport) -> None:
         """
