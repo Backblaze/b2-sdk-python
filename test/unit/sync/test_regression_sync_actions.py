@@ -170,3 +170,63 @@ class TestSyncMessages:
         action.do_report(mock.Mock(), reporter)
         printed = reporter.print_completion.call_args[0][0]
         assert printed == r"copy 'dir/evil\x1b[31mname'"
+
+
+class TestSyncDestinationContainment:
+    def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'replacement', 'a')
+        protected = tmp_path / 'outside'
+        protected.write_bytes(b'original outside content')
+        root = tmp_path / 'root'
+        root.mkdir()
+        temporary = root / 'a.b2.sync.tmp'
+        temporary.symlink_to(protected)
+        with pytest.raises(FileExistsError):
+            _download_action(bucket, version, root / 'a').do_action(bucket, None)
+        assert protected.read_bytes() == b'original outside content'
+        assert temporary.is_symlink()
+        assert not (root / 'a').exists()
+
+    @pytest.mark.parametrize('operation', ['write', 'delete', 'temporary_write'])
+    def test_outside_destination_is_refused(self, api_and_bucket, tmp_path, operation):
+        from b2sdk.v3 import (
+            B2Folder,
+            KeepOrDeleteMode,
+            LocalFolder,
+            NewerFileSyncMode,
+            Synchronizer,
+        )
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        root = tmp_path / 'root'
+        root.mkdir()
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        protected = outside / 'a'
+        protected.write_bytes(b'original outside content')
+        if operation == 'temporary_write':
+            (root / 'a.b2.sync.tmp').symlink_to(protected)
+            remote_name = 'a'
+        else:
+            (root / 'link').symlink_to(outside, target_is_directory=True)
+            remote_name = 'link/a'
+        if operation != 'delete':
+            bucket.upload_bytes(b'replacement', remote_name)
+        synchronizer = Synchronizer(
+            max_workers=1,
+            allow_empty_source=True,
+            newer_file_mode=NewerFileSyncMode.REPLACE,
+            keep_days_or_delete=(
+                KeepOrDeleteMode.DELETE if operation == 'delete' else KeepOrDeleteMode.NO_DELETE
+            ),
+        )
+        with pytest.raises(UnsupportedFilename):
+            synchronizer.sync_folders(
+                B2Folder(bucket.name, '', bucket.api),
+                LocalFolder(str(root)),
+                now_millis=2_000_000_000_000,
+                reporter=mock.MagicMock(),
+            )
+        assert protected.read_bytes() == b'original outside content'

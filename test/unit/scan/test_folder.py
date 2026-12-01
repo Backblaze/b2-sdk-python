@@ -53,7 +53,7 @@ class TestFolder:
     platform.system() == 'Windows' and platform.python_implementation() == 'PyPy',
     reason='Symlinks not supported on PyPy/Windows',
 )
-def test_make_full_path_rejects_symlink_outside_root(tmp_path):
+def test_make_write_path_rejects_symlink_outside_root(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()
     outside = tmp_path / 'outside'
@@ -61,9 +61,27 @@ def test_make_full_path_rejects_symlink_outside_root(tmp_path):
     (root / 'link').symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(UnsupportedFilename):
-        LocalFolder(root).make_full_path('link/new-file.txt')
+        LocalFolder(root).make_write_path('link/new-file.txt')
 
     assert not (outside / 'new-file.txt').exists()
+
+
+@pytest.mark.skipif(
+    platform.system() == 'Windows' and platform.python_implementation() == 'PyPy',
+    reason='Symlinks not supported on PyPy/Windows',
+)
+def test_scan_does_not_abort_on_symlink_outside_root(tmp_path):
+    root = tmp_path / 'root'
+    root.mkdir()
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'a.txt').write_text('a')
+    (root / 'link').symlink_to(outside, target_is_directory=True)
+    (root / 'file-link.txt').symlink_to(outside / 'a.txt')
+
+    files = list(LocalFolder(root).all_files(None))
+
+    assert [f.relative_path for f in files] == ['file-link.txt', 'link/a.txt']
 
 
 @pytest.mark.skipif(

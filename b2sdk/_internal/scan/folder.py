@@ -82,6 +82,13 @@ class AbstractFolder(metaclass=ABCMeta):
         :rtype: str
         """
 
+    def make_write_path(self, file_name):
+        """
+        Return the full path to a file that is about to be created, modified or deleted.
+        Folders where that can differ from :meth:`make_full_path` override it.
+        """
+        return self.make_full_path(file_name)
+
 
 def join_b2_path(relative_dir_path: str | Path, file_name: str):
     """
@@ -165,18 +172,37 @@ class LocalFolder(AbstractFolder):
         # Generate the full path to the file
         full_path = os.path.normpath(os.path.join(self.root, file_name))
 
-        # Resolve symlinks in both paths before checking containment.
-        resolved_root = os.path.realpath(self.root)
-        resolved_path = os.path.realpath(full_path)
-        try:
-            common_path = os.path.commonpath([resolved_path, resolved_root])
-        except ValueError:  # Paths on different Windows drives.
-            raise UnsupportedFilename('illegal file name', full_path) from None
-
-        if os.path.normcase(common_path) != os.path.normcase(resolved_root):
-            raise UnsupportedFilename('illegal file name', full_path)
+        # Lexical containment only: symlinks to targets outside the root are legitimate to scan.
+        self._check_contained(os.path.abspath(full_path), os.path.abspath(self.root), full_path)
 
         return full_path
+
+    def make_write_path(self, file_name):
+        """
+        Like :meth:`make_full_path`, but also resolves symlinks, so a path that would be
+        written through a symlink pointing outside self.root is rejected.
+
+        :param file_name: a file name
+        :type file_name: str
+        """
+        full_path = self.make_full_path(file_name)
+        lexical_path = os.path.normpath(
+            os.path.join(self.root, file_name.replace('/', os.path.sep))
+        )
+        self._check_contained(
+            os.path.realpath(lexical_path), os.path.realpath(self.root), report=full_path
+        )
+        return full_path
+
+    @staticmethod
+    def _check_contained(path, root, report=None):
+        try:
+            common_path = os.path.commonpath([path, root])
+        except ValueError:  # Paths on different Windows drives.
+            raise UnsupportedFilename('illegal file name', report or path) from None
+
+        if os.path.normcase(common_path) != os.path.normcase(root):
+            raise UnsupportedFilename('illegal file name', report or path)
 
     def ensure_present(self):
         """

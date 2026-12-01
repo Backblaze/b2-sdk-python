@@ -7,6 +7,7 @@
 # License https://www.backblaze.com/using_b2_code.html
 #
 ######################################################################
+import gc
 import os
 import stat
 import threading
@@ -96,3 +97,18 @@ def test_c37_closes_all_worker_connections_and_is_idempotent(tmp_path):
     assert len({id(conn) for conn in connections}) == 3
     assert outcomes == ['ProgrammingError'] * 3
     info.close()
+
+
+def test_dead_thread_connections_are_not_retained(tmp_path):
+    info = SqliteAccountInfo(file_name=str(tmp_path / 'account.sqlite'))
+
+    def work():
+        info._get_connection()
+
+    for _ in range(20):
+        thread = threading.Thread(target=work)
+        thread.start()
+        thread.join()
+    gc.collect()
+
+    assert len(info._connections) <= 1

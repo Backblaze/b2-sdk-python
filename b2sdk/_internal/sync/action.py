@@ -23,6 +23,7 @@ from ..scan.path import B2Path
 from ..sync.report import ProgressReport, SyncReport
 from ..transfer.outbound.outbound_source import OutboundTransferSource
 from ..transfer.outbound.upload_source import UploadSourceLocalFile
+from ..utils import set_file_mtime
 from ..utils.escape import escape_control_chars, unprintable_to_hex
 from .encryption_provider import AbstractSyncEncryptionSettingsProvider
 from .report import SyncFileReporter
@@ -318,6 +319,7 @@ class B2DownloadAction(AbstractAction):
             bucket=bucket,
             file_version=self.source_path.selected_version,
         )
+        temporary_created = False
         try:
             with contextlib.ExitStack() as exit_stack:
                 if progress_listener:
@@ -327,11 +329,17 @@ class B2DownloadAction(AbstractAction):
                     progress_listener=progress_listener,
                     encryption=encryption,
                 )
-                downloaded_file.save_to(download_path)
+                # Exclusive creation refuses a temporary path planted after destination validation.
+                with open(download_path, 'xb+') as file:
+                    temporary_created = True
+                    downloaded_file.save(file)
+                set_file_mtime(download_path, downloaded_file.download_version.mod_time_millis)
 
             # Move the file into place
             os.replace(download_path, self.local_full_path)
         except BaseException:
+            if not temporary_created:
+                raise
             try:
                 os.unlink(download_path)
             except FileNotFoundError:
