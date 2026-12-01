@@ -365,7 +365,8 @@ class B2DownloadAction(AbstractAction):
                 self._validate_destination()
                 directory_fd = self._open_destination_directory(download_path)
                 if directory_fd is not None:
-                    opener = functools.partial(os.open, dir_fd=directory_fd)
+                    # open() calls an opener without a mode, and os.open then defaults to 0o777.
+                    opener = functools.partial(os.open, mode=0o666, dir_fd=directory_fd)
                     file_context = open(os.path.basename(download_path), 'xb+', opener=opener)
                 else:
                     file_context = open(download_path, 'xb+')

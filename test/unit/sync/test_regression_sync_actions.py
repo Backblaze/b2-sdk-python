@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import platform
+import stat
 from functools import partial
 from unittest import mock
 
@@ -251,6 +252,29 @@ class TestSyncDestinationContainment:
             and os.unlink in os.supports_dir_fd
         ):
             assert not list((root / 'original-subdir').rglob('*.b2.sync.tmp'))
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires POSIX permissions')
+    @pytest.mark.parametrize('pinned_directory', [True, False])
+    def test_download_file_mode_follows_umask(self, api_and_bucket, tmp_path, pinned_directory):
+        # A custom opener passed to open() defaults to mode 0o777, which would make every
+        # downloaded file executable; the file must get 0o666 filtered by the umask instead.
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'content', 'a')
+        target = tmp_path / 'a'
+        action = _download_action(bucket, version, target)
+        previous_umask = os.umask(0o022)
+        try:
+            if pinned_directory:
+                action.do_action(bucket, None)
+            else:
+                with mock.patch.object(
+                    B2DownloadAction, '_open_destination_directory', return_value=None
+                ):
+                    action.do_action(bucket, None)
+        finally:
+            os.umask(previous_umask)
+        assert target.read_bytes() == b'content'
+        assert stat.S_IMODE(target.stat().st_mode) == 0o644
 
     @pytest.mark.skipif(platform.system() == 'Windows', reason='requires POSIX permissions')
     @pytest.mark.skipif(
