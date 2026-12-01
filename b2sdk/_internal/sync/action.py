@@ -19,6 +19,8 @@ from contextlib import suppress
 from ..bucket import Bucket
 from ..file_version import FileVersion
 from ..http_constants import SRC_LAST_MODIFIED_MILLIS
+from ..scan.exception import UnsupportedFilename
+from ..scan.folder import AbstractFolder
 from ..scan.path import B2Path
 from ..sync.report import ProgressReport, SyncReport
 from ..transfer.outbound.outbound_source import OutboundTransferSource
@@ -270,17 +272,25 @@ class B2DownloadAction(AbstractAction):
         b2_file_name: str,
         local_full_path: str,
         encryption_settings_provider: AbstractSyncEncryptionSettingsProvider,
+        destination_folder: AbstractFolder | None = None,
     ):
         """
         :param source_path: the file to be downloaded
         :param b2_file_name: b2_file_name
         :param local_full_path: a local file path
         :param encryption_settings_provider: encryption setting provider
+        :param destination_folder: destination folder used to revalidate worker write paths
         """
         self.source_path = source_path
         self.b2_file_name = b2_file_name
         self.local_full_path = local_full_path
         self.encryption_settings_provider = encryption_settings_provider
+        self.destination_folder = destination_folder
+
+    def _validate_destination(self):
+        if self.destination_folder is not None:
+            self.destination_folder.make_write_path(self.source_path.relative_path)
+            self.destination_folder.make_write_path(self.source_path.relative_path + '.b2.sync.tmp')
 
     def get_bytes(self) -> int:
         """
@@ -305,6 +315,7 @@ class B2DownloadAction(AbstractAction):
         :param bucket: a Bucket object
         :param reporter: a place to report errors
         """
+        self._validate_destination()
         self._ensure_directory_existence()
 
         if reporter:
@@ -330,21 +341,25 @@ class B2DownloadAction(AbstractAction):
                     encryption=encryption,
                 )
                 # Exclusive creation refuses a temporary path planted after destination validation.
+                self._validate_destination()
                 with open(download_path, 'xb+') as file:
                     temporary_created = True
                     downloaded_file.save(file)
+                self._validate_destination()
                 set_file_mtime(download_path, downloaded_file.download_version.mod_time_millis)
 
             # Move the file into place
+            self._validate_destination()
             os.replace(download_path, self.local_full_path)
         except BaseException:
             if not temporary_created:
                 raise
             try:
+                self._validate_destination()
                 os.unlink(download_path)
             except FileNotFoundError:
                 pass
-            except OSError:
+            except (OSError, UnsupportedFilename):
                 logger.warning('Could not remove temporary sync download', exc_info=True)
             raise
 

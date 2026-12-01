@@ -42,6 +42,13 @@ class _WeakrefableConnection(sqlite3.Connection):
     """``sqlite3.Connection`` itself cannot be weakly referenced; a subclass can."""
 
 
+class _ConnectionHolder:
+    """Close a thread's connection when its local storage is released."""
+
+    def __init__(self, connection):
+        weakref.finalize(self, connection.close)
+
+
 class SqliteAccountInfo(UrlPoolAccountInfo):
     """
     Store account information in an `sqlite3 <https://www.sqlite.org>`_ database which is
@@ -81,7 +88,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         :param int last_upgrade_to_run: For testing only, override the auto-update on the db.
         """
         self.thread_local = threading.local()
-        # Weak, so a connection dies with its thread's local storage instead of leaking until close().
+        # Thread-local holders close connections; weak tracking does not extend their lifetime.
         self._connections = weakref.WeakSet()
         self._connections_lock = threading.Lock()
 
@@ -219,6 +226,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
                 connection = self._connect()
                 self._connections.add(connection)
                 self.thread_local.connection = connection
+                self.thread_local.connection_holder = _ConnectionHolder(connection)
             return connection
 
     def _connect(self):
@@ -247,6 +255,7 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
             self._connections.clear()
             if hasattr(self.thread_local, 'connection'):
                 del self.thread_local.connection
+                del self.thread_local.connection_holder
 
     def _create_database(self, last_upgrade_to_run):
         """

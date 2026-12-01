@@ -260,6 +260,7 @@ class DownPolicy(AbstractFileSyncPolicy):
             self._source_folder.make_full_path(self._source_path.relative_path),
             self._dest_folder.make_write_path(self._source_path.relative_path),
             self._encryption_settings_provider,
+            destination_folder=self._dest_folder,
         )
 
 

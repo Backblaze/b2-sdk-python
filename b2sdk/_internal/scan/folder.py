@@ -181,6 +181,7 @@ class LocalFolder(AbstractFolder):
         """
         Like :meth:`make_full_path`, but also resolves symlinks, so a path that would be
         written through a symlink pointing outside self.root is rejected.
+        Raise ``UnsupportedFilename`` if the path resolves outside the folder.
 
         :param file_name: a file name
         :type file_name: str

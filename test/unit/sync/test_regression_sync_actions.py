@@ -19,6 +19,7 @@ short labels that also appear in the test names and decorators.
 from __future__ import annotations
 
 import os
+from functools import partial
 from unittest import mock
 
 import pytest
@@ -183,7 +184,17 @@ class TestSyncDestinationContainment:
         assert target.read_bytes() == b'content'
         assert round(target.stat().st_mtime * 1000) == REMOTE_MTIME_MILLIS
 
-    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path):
+    @staticmethod
+    def _swap_parent(subdir, outside):
+        subdir.rename(subdir.with_name('original-subdir'))
+        subdir.symlink_to(outside, target_is_directory=True)
+
+    def _save_and_swap(self, save, subdir, outside, file):
+        save(file)
+        self._swap_parent(subdir, outside)
+
+    @pytest.mark.parametrize('swap_at', ['before_worker', 'before_open', 'after_save'])
+    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path, swap_at):
         from b2sdk.v3 import B2Folder, LocalFolder, Synchronizer
         from b2sdk.v3.exception import UnsupportedFilename
 
@@ -196,15 +207,37 @@ class TestSyncDestinationContainment:
         outside.mkdir()
         protected = outside / 'a'
         protected.write_bytes(b'original outside content')
-        actions = list(Synchronizer(max_workers=1)._make_folder_sync_actions(
-            B2Folder(bucket.name, '', bucket.api), LocalFolder(str(root)),
-            now_millis=2_000_000_000_000, reporter=mock.MagicMock(),
-        ))
+        actions = list(
+            Synchronizer(max_workers=1)._make_folder_sync_actions(
+                B2Folder(bucket.name, '', bucket.api),
+                LocalFolder(str(root)),
+                now_millis=2_000_000_000_000,
+                reporter=mock.MagicMock(),
+            )
+        )
         assert len(actions) == 1
-        subdir.rmdir()
-        subdir.symlink_to(outside, target_is_directory=True)
-        with pytest.raises(UnsupportedFilename):
-            actions[0].do_action(bucket, None)
+        action = actions[0]
+        with mock.patch.object(
+            action, '_ensure_directory_existence', wraps=action._ensure_directory_existence
+        ) as ensure:
+            if swap_at == 'before_worker':
+                self._swap_parent(subdir, outside)
+            elif swap_at == 'before_open':
+                ensure.side_effect = partial(self._swap_parent, subdir, outside)
+            if swap_at == 'after_save':
+                downloaded = bucket.download_file_by_id(action.source_path.selected_version.id_)
+                with mock.patch.object(
+                    bucket, 'download_file_by_id', return_value=downloaded
+                ), mock.patch.object(
+                    downloaded,
+                    'save',
+                    side_effect=partial(self._save_and_swap, downloaded.save, subdir, outside),
+                ):
+                    with pytest.raises(UnsupportedFilename):
+                        action.do_action(bucket, None)
+            else:
+                with pytest.raises(UnsupportedFilename):
+                    action.do_action(bucket, None)
         assert protected.read_bytes() == b'original outside content'
         assert not (outside / 'a.b2.sync.tmp').exists()
 
