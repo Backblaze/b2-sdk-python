@@ -19,6 +19,7 @@ short labels that also appear in the test names and decorators.
 from __future__ import annotations
 
 import os
+import platform
 from functools import partial
 from unittest import mock
 
@@ -193,6 +194,7 @@ class TestSyncDestinationContainment:
         save(file)
         self._swap_parent(subdir, outside)
 
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
     @pytest.mark.parametrize('swap_at', ['before_worker', 'before_open', 'after_save'])
     @pytest.mark.parametrize('remote_name', ['subdir/a', 'subdir/new/a'])
     def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path, swap_at, remote_name):
@@ -245,6 +247,7 @@ class TestSyncDestinationContainment:
         if swap_at == 'after_save':
             assert not list((root / 'original-subdir').rglob('*.b2.sync.tmp'))
 
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
     def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):
         _, bucket = api_and_bucket
         version = bucket.upload_bytes(b'replacement', 'a')
@@ -260,6 +263,7 @@ class TestSyncDestinationContainment:
         assert temporary.is_symlink()
         assert not (root / 'a').exists()
 
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
     @pytest.mark.parametrize('operation', ['write', 'delete', 'temporary_write', 'final_write'])
     def test_outside_destination_is_refused(self, api_and_bucket, tmp_path, operation):
         from b2sdk.v3 import (
