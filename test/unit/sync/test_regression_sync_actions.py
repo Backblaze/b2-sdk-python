@@ -244,8 +244,83 @@ class TestSyncDestinationContainment:
         assert protected.read_bytes() == b'original outside content'
         assert not (outside / 'a.b2.sync.tmp').exists()
         assert {path.name for path in outside.iterdir()} == {'a'}
-        if swap_at == 'after_save':
+        # Only descriptor-pinned cleanup can reach the renamed directory; pathname cleanup refuses.
+        if (
+            swap_at == 'after_save'
+            and os.open in os.supports_dir_fd
+            and os.unlink in os.supports_dir_fd
+        ):
             assert not list((root / 'original-subdir').rglob('*.b2.sync.tmp'))
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires POSIX permissions')
+    @pytest.mark.skipif(
+        hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root ignores directory permissions'
+    )
+    def test_download_into_unreadable_directory_succeeds(self, api_and_bucket, tmp_path):
+        # The scanner tolerates a write-only directory (chmod 0300), so the download must too.
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'content', 'drop/a')
+        drop = tmp_path / 'root' / 'drop'
+        drop.mkdir(parents=True)
+        drop.chmod(0o300)
+        try:
+            _download_action(bucket, version, drop / 'a').do_action(bucket, None)
+        finally:
+            drop.chmod(0o700)
+        assert (drop / 'a').read_bytes() == b'content'
+        assert not (drop / 'a.b2.sync.tmp').exists()
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    def test_parent_swapped_after_mtime_is_refused_before_replace(self, api_and_bucket, tmp_path):
+        from b2sdk._internal.sync import action as action_module
+        from b2sdk.v3 import LocalFolder
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'replacement', 'subdir/a')
+        root = tmp_path / 'root'
+        subdir = root / 'subdir'
+        subdir.mkdir(parents=True)
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        real_set_file_mtime = action_module.set_file_mtime
+
+        def set_mtime_then_swap(path, millis):
+            real_set_file_mtime(path, millis)
+            self._swap_parent(subdir, outside)
+
+        action = B2DownloadAction(
+            B2Path(version.file_name, version, [version]),
+            version.file_name,
+            str(subdir / 'a'),
+            ServerDefaultSyncEncryptionSettingsProvider(),
+            destination_folder=LocalFolder(str(root)),
+        )
+        with mock.patch.object(action_module, 'set_file_mtime', set_mtime_then_swap):
+            with pytest.raises(UnsupportedFilename):
+                action.do_action(bucket, None)
+        assert list(outside.iterdir()) == []
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    def test_policy_rejects_final_path_escaping_through_symlink(self, tmp_path):
+        # Isolates the policy guard: the temporary path stays inside the root, the final one escapes.
+        from b2sdk._internal.sync.policy import DownPolicy
+        from b2sdk.v3 import LocalFolder
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        root = tmp_path / 'root'
+        root.mkdir()
+        outside_file = tmp_path / 'outside'
+        outside_file.write_bytes(b'original outside content')
+        (root / 'a').symlink_to(outside_file)
+        policy = DownPolicy.__new__(DownPolicy)
+        policy._dest_folder = LocalFolder(str(root))
+        policy._source_folder = mock.MagicMock()
+        policy._source_path = mock.MagicMock(relative_path='a')
+        policy._encryption_settings_provider = ServerDefaultSyncEncryptionSettingsProvider()
+        with pytest.raises(UnsupportedFilename):
+            policy._make_transfer_action()
+        assert outside_file.read_bytes() == b'original outside content'
 
     @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
     def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):

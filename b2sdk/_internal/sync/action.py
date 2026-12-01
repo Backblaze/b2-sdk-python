@@ -308,6 +308,21 @@ class B2DownloadAction(AbstractAction):
         if not os.path.isdir(parent_dir):
             raise Exception(f'could not create directory {parent_dir}')
 
+    @staticmethod
+    def _open_destination_directory(download_path: str) -> int | None:
+        """
+        Open the download directory so creation and cleanup stay pinned to it even if it is renamed.
+
+        Returns None where descriptors are unsupported, or where the directory cannot be opened for
+        reading (e.g. mode 0300, which the scanner tolerates); those use pathname-based operations.
+        """
+        if os.open not in os.supports_dir_fd or os.unlink not in os.supports_dir_fd:
+            return None
+        try:
+            return os.open(os.path.dirname(download_path), os.O_RDONLY | os.O_DIRECTORY)
+        except PermissionError:
+            return None
+
     def do_action(self, bucket: Bucket, reporter: ProgressReport) -> None:
         """
         Perform the downloading action, returning only after the action is completed.
@@ -348,11 +363,8 @@ class B2DownloadAction(AbstractAction):
                 )
                 # Exclusive creation refuses a temporary path planted after destination validation.
                 self._validate_destination()
-                if os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd:
-                    # Pin creation and cleanup to the same directory, even if it is renamed.
-                    directory_fd = os.open(
-                        os.path.dirname(download_path), os.O_RDONLY | os.O_DIRECTORY
-                    )
+                directory_fd = self._open_destination_directory(download_path)
+                if directory_fd is not None:
                     opener = functools.partial(os.open, dir_fd=directory_fd)
                     file_context = open(os.path.basename(download_path), 'xb+', opener=opener)
                 else:
