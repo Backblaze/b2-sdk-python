@@ -254,11 +254,13 @@ class DownPolicy(AbstractFileSyncPolicy):
     SOURCE_PREFIX = 'b2://'
 
     def _make_transfer_action(self):
+        self._dest_folder.make_write_path(self._source_path.relative_path + '.b2.sync.tmp')
         return B2DownloadAction(
             cast(B2Path, self._source_path),
             self._source_folder.make_full_path(self._source_path.relative_path),
-            self._dest_folder.make_full_path(self._source_path.relative_path),
+            self._dest_folder.make_write_path(self._source_path.relative_path),
             self._encryption_settings_provider,
+            destination_folder=self._dest_folder,
         )
 
 
@@ -340,7 +342,7 @@ class DownAndDeletePolicy(DownPolicy):
         ):
             yield LocalDeleteAction(
                 self._dest_path.relative_path,
-                self._dest_folder.make_full_path(self._dest_path.relative_path),
+                self._dest_folder.make_write_path(self._dest_path.relative_path),
             )
 
 

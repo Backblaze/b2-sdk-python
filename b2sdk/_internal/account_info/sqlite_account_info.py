@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import sys
 import threading
+import weakref
 from contextlib import contextmanager
 
 from .exception import CorruptAccountInfo, MissingAccountData
@@ -35,6 +36,17 @@ DEFAULT_ABSOLUTE_MINIMUM_PART_SIZE = (
     5000000  # this value is used ONLY in migrating db, and in v1 wrapper, it is not
 )
 # meant to be a default for other applications
+
+
+class _WeakrefableConnection(sqlite3.Connection):
+    """``sqlite3.Connection`` itself cannot be weakly referenced; a subclass can."""
+
+
+class _ConnectionHolder:
+    """Close a thread's connection when its local storage is released."""
+
+    def __init__(self, connection):
+        weakref.finalize(self, connection.close)
 
 
 class SqliteAccountInfo(UrlPoolAccountInfo):
@@ -76,7 +88,8 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
         :param int last_upgrade_to_run: For testing only, override the auto-update on the db.
         """
         self.thread_local = threading.local()
-        self._connections = set()
+        # Thread-local holders close connections; weak tracking does not extend their lifetime.
+        self._connections = weakref.WeakSet()
         self._connections_lock = threading.Lock()
 
         self.filename = self.get_user_account_info_path(file_name=file_name, profile=profile)
@@ -213,10 +226,16 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
                 connection = self._connect()
                 self._connections.add(connection)
                 self.thread_local.connection = connection
+                self.thread_local.connection_holder = _ConnectionHolder(connection)
             return connection
 
     def _connect(self):
-        return sqlite3.connect(self.filename, isolation_level='EXCLUSIVE', check_same_thread=False)
+        return sqlite3.connect(
+            self.filename,
+            isolation_level='EXCLUSIVE',
+            check_same_thread=False,
+            factory=_WeakrefableConnection,
+        )
 
     @contextmanager
     def _temp_connection(self):
@@ -231,11 +250,12 @@ class SqliteAccountInfo(UrlPoolAccountInfo):
     def close(self):
         """Close cached connections after callers have finished using them."""
         with self._connections_lock:
-            for connection in self._connections:
+            for connection in list(self._connections):
                 connection.close()
             self._connections.clear()
             if hasattr(self.thread_local, 'connection'):
                 del self.thread_local.connection
+                del self.thread_local.connection_holder
 
     def _create_database(self, last_upgrade_to_run):
         """

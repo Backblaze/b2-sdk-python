@@ -19,6 +19,8 @@ short labels that also appear in the test names and decorators.
 from __future__ import annotations
 
 import os
+import platform
+from functools import partial
 from unittest import mock
 
 import pytest
@@ -170,3 +172,215 @@ class TestSyncMessages:
         action.do_report(mock.Mock(), reporter)
         printed = reporter.print_completion.call_args[0][0]
         assert printed == r"copy 'dir/evil\x1b[31mname'"
+
+
+class TestSyncDestinationContainment:
+    def test_download_preserves_source_mtime(self, api_and_bucket, tmp_path):
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(
+            b'content', 'a', file_info={'src_last_modified_millis': str(REMOTE_MTIME_MILLIS)}
+        )
+        target = tmp_path / 'a'
+        _download_action(bucket, version, target).do_action(bucket, None)
+        assert target.read_bytes() == b'content'
+        assert round(target.stat().st_mtime * 1000) == REMOTE_MTIME_MILLIS
+
+    @staticmethod
+    def _swap_parent(subdir, outside):
+        subdir.rename(subdir.with_name('original-subdir'))
+        subdir.symlink_to(outside, target_is_directory=True)
+
+    def _save_and_swap(self, save, subdir, outside, file):
+        save(file)
+        self._swap_parent(subdir, outside)
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    @pytest.mark.parametrize('swap_at', ['before_worker', 'before_open', 'after_save'])
+    @pytest.mark.parametrize('remote_name', ['subdir/a', 'subdir/new/a'])
+    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path, swap_at, remote_name):
+        from b2sdk.v3 import B2Folder, LocalFolder, Synchronizer
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        bucket.upload_bytes(b'replacement', remote_name)
+        root = tmp_path / 'root'
+        subdir = root / 'subdir'
+        subdir.mkdir(parents=True)
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        protected = outside / 'a'
+        protected.write_bytes(b'original outside content')
+        actions = list(
+            Synchronizer(max_workers=1)._make_folder_sync_actions(
+                B2Folder(bucket.name, '', bucket.api),
+                LocalFolder(str(root)),
+                now_millis=2_000_000_000_000,
+                reporter=mock.MagicMock(),
+            )
+        )
+        assert len(actions) == 1
+        action = actions[0]
+        with mock.patch.object(
+            action, '_ensure_directory_existence', wraps=action._ensure_directory_existence
+        ) as ensure:
+            if swap_at == 'before_worker':
+                self._swap_parent(subdir, outside)
+            elif swap_at == 'before_open':
+                ensure.side_effect = partial(self._swap_parent, subdir, outside)
+            if swap_at == 'after_save':
+                downloaded = bucket.download_file_by_id(action.source_path.selected_version.id_)
+                with mock.patch.object(
+                    bucket, 'download_file_by_id', return_value=downloaded
+                ), mock.patch.object(
+                    downloaded,
+                    'save',
+                    side_effect=partial(self._save_and_swap, downloaded.save, subdir, outside),
+                ):
+                    with pytest.raises(UnsupportedFilename):
+                        action.do_action(bucket, None)
+            else:
+                with pytest.raises(UnsupportedFilename):
+                    action.do_action(bucket, None)
+        assert protected.read_bytes() == b'original outside content'
+        assert not (outside / 'a.b2.sync.tmp').exists()
+        assert {path.name for path in outside.iterdir()} == {'a'}
+        # Only descriptor-pinned cleanup can reach the renamed directory; pathname cleanup refuses.
+        if (
+            swap_at == 'after_save'
+            and os.open in os.supports_dir_fd
+            and os.unlink in os.supports_dir_fd
+        ):
+            assert not list((root / 'original-subdir').rglob('*.b2.sync.tmp'))
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires POSIX permissions')
+    @pytest.mark.skipif(
+        hasattr(os, 'geteuid') and os.geteuid() == 0, reason='root ignores directory permissions'
+    )
+    def test_download_into_unreadable_directory_succeeds(self, api_and_bucket, tmp_path):
+        # The scanner tolerates a write-only directory (chmod 0300), so the download must too.
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'content', 'drop/a')
+        drop = tmp_path / 'root' / 'drop'
+        drop.mkdir(parents=True)
+        drop.chmod(0o300)
+        try:
+            _download_action(bucket, version, drop / 'a').do_action(bucket, None)
+        finally:
+            drop.chmod(0o700)
+        assert (drop / 'a').read_bytes() == b'content'
+        assert not (drop / 'a.b2.sync.tmp').exists()
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    def test_parent_swapped_after_mtime_is_refused_before_replace(self, api_and_bucket, tmp_path):
+        from b2sdk._internal.sync import action as action_module
+        from b2sdk.v3 import LocalFolder
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'replacement', 'subdir/a')
+        root = tmp_path / 'root'
+        subdir = root / 'subdir'
+        subdir.mkdir(parents=True)
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        real_set_file_mtime = action_module.set_file_mtime
+
+        def set_mtime_then_swap(path, millis):
+            real_set_file_mtime(path, millis)
+            self._swap_parent(subdir, outside)
+
+        action = B2DownloadAction(
+            B2Path(version.file_name, version, [version]),
+            version.file_name,
+            str(subdir / 'a'),
+            ServerDefaultSyncEncryptionSettingsProvider(),
+            destination_folder=LocalFolder(str(root)),
+        )
+        with mock.patch.object(action_module, 'set_file_mtime', set_mtime_then_swap):
+            with pytest.raises(UnsupportedFilename):
+                action.do_action(bucket, None)
+        assert list(outside.iterdir()) == []
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    def test_policy_rejects_final_path_escaping_through_symlink(self, tmp_path):
+        # Isolates the policy guard: the temporary path stays inside the root, the final one escapes.
+        from b2sdk._internal.sync.policy import DownPolicy
+        from b2sdk.v3 import LocalFolder
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        root = tmp_path / 'root'
+        root.mkdir()
+        outside_file = tmp_path / 'outside'
+        outside_file.write_bytes(b'original outside content')
+        (root / 'a').symlink_to(outside_file)
+        policy = DownPolicy.__new__(DownPolicy)
+        policy._dest_folder = LocalFolder(str(root))
+        policy._source_folder = mock.MagicMock()
+        policy._source_path = mock.MagicMock(relative_path='a')
+        policy._encryption_settings_provider = ServerDefaultSyncEncryptionSettingsProvider()
+        with pytest.raises(UnsupportedFilename):
+            policy._make_transfer_action()
+        assert outside_file.read_bytes() == b'original outside content'
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):
+        _, bucket = api_and_bucket
+        version = bucket.upload_bytes(b'replacement', 'a')
+        protected = tmp_path / 'outside'
+        protected.write_bytes(b'original outside content')
+        root = tmp_path / 'root'
+        root.mkdir()
+        temporary = root / 'a.b2.sync.tmp'
+        temporary.symlink_to(protected)
+        with pytest.raises(FileExistsError):
+            _download_action(bucket, version, root / 'a').do_action(bucket, None)
+        assert protected.read_bytes() == b'original outside content'
+        assert temporary.is_symlink()
+        assert not (root / 'a').exists()
+
+    @pytest.mark.skipif(platform.system() == 'Windows', reason='requires symlink support')
+    @pytest.mark.parametrize('operation', ['write', 'delete', 'temporary_write', 'final_write'])
+    def test_outside_destination_is_refused(self, api_and_bucket, tmp_path, operation):
+        from b2sdk.v3 import (
+            B2Folder,
+            KeepOrDeleteMode,
+            LocalFolder,
+            NewerFileSyncMode,
+            Synchronizer,
+        )
+        from b2sdk.v3.exception import UnsupportedFilename
+
+        _, bucket = api_and_bucket
+        root = tmp_path / 'root'
+        root.mkdir()
+        outside = tmp_path / 'outside'
+        outside.mkdir()
+        protected = outside / 'a'
+        protected.write_bytes(b'original outside content')
+        if operation == 'final_write':
+            (root / 'a').symlink_to(protected)
+            remote_name = 'a'
+        elif operation == 'temporary_write':
+            (root / 'a.b2.sync.tmp').symlink_to(protected)
+            remote_name = 'a'
+        else:
+            (root / 'link').symlink_to(outside, target_is_directory=True)
+            remote_name = 'link/a'
+        if operation != 'delete':
+            bucket.upload_bytes(b'replacement', remote_name)
+        synchronizer = Synchronizer(
+            max_workers=1,
+            allow_empty_source=True,
+            newer_file_mode=NewerFileSyncMode.REPLACE,
+            keep_days_or_delete=(
+                KeepOrDeleteMode.DELETE if operation == 'delete' else KeepOrDeleteMode.NO_DELETE
+            ),
+        )
+        with pytest.raises(UnsupportedFilename):
+            synchronizer.sync_folders(
+                B2Folder(bucket.name, '', bucket.api),
+                LocalFolder(str(root)),
+                now_millis=2_000_000_000_000,
+                reporter=mock.MagicMock(),
+            )
+        assert protected.read_bytes() == b'original outside content'

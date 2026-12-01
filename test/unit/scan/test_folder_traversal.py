@@ -20,7 +20,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from b2sdk._internal.scan.exception import UnsupportedFilename
 from b2sdk._internal.scan.folder import LocalFolder
 from b2sdk._internal.scan.policies import ScanPoliciesManager
 from b2sdk._internal.scan.report import ProgressReport
@@ -288,8 +287,15 @@ class TestFolderTraversal:
 
         folder = LocalFolder(str(tmp_path / 'parent' / 'child'))
 
-        with pytest.raises(UnsupportedFilename, match='illegal file name'):
-            list(folder.all_files(reporter=MagicMock()))
+        # The link leaves the root but is scanned; the visited-symlink check stops the loop.
+        files = [f.relative_path for f in folder.all_files(reporter=MagicMock())]
+        assert files == [
+            'file4.txt',
+            'grandchild/file5.txt',
+            'grandchild/symlink_dir/child/file4.txt',
+            'grandchild/symlink_dir/child/grandchild/file5.txt',
+            'grandchild/symlink_dir/file3.txt',
+        ]
 
     @pytest.mark.skipif(
         platform.system() == 'Windows' and platform.python_implementation() == 'PyPy',
