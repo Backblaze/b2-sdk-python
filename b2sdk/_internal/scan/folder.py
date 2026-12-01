@@ -161,7 +161,11 @@ class LocalFolder(AbstractFolder):
 
     def make_full_path(self, file_name):
         """
-        Convert a file name into an absolute path, ensure it is not outside self.root
+        Convert a file name into an absolute path and check, lexically, that it is inside self.root.
+
+        Symlinks are not resolved, so a symlink inside self.root may point to a location outside
+        it; use :meth:`make_write_path` for a path that will be written or deleted.
+        Raise ``UnsupportedFilename`` if the normalized path is outside self.root.
 
         :param file_name: a file name
         :type file_name: str
