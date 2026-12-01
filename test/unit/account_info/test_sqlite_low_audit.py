@@ -9,6 +9,7 @@
 ######################################################################
 import gc
 import os
+import sqlite3
 import stat
 import threading
 import warnings
@@ -100,23 +101,27 @@ def test_c37_closes_all_worker_connections_and_is_idempotent(tmp_path):
     info.close()
 
 
-def _open_thread_connection(info):
-    info._get_connection()
+def _open_thread_connection(info, connections):
+    connections.append(info._get_connection())
 
 
 def test_dead_thread_connections_are_not_retained(tmp_path):
     gc.collect()
     info = SqliteAccountInfo(file_name=str(tmp_path / 'account.sqlite'))
+    connections = []
     try:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always', ResourceWarning)
             for _ in range(20):
-                thread = threading.Thread(target=_open_thread_connection, args=(info,))
+                thread = threading.Thread(target=_open_thread_connection, args=(info, connections))
                 thread.start()
                 thread.join(10)
                 assert not thread.is_alive()
             gc.collect()
         assert not [warning for warning in caught if issubclass(warning.category, ResourceWarning)]
-        assert len(info._connections) <= 1
+        assert len(connections) == 20
+        for connection in connections:
+            with pytest.raises(sqlite3.ProgrammingError, match='closed'):
+                connection.execute('select 1')
     finally:
         info.close()

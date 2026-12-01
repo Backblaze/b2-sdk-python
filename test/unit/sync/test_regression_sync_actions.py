@@ -194,12 +194,13 @@ class TestSyncDestinationContainment:
         self._swap_parent(subdir, outside)
 
     @pytest.mark.parametrize('swap_at', ['before_worker', 'before_open', 'after_save'])
-    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path, swap_at):
+    @pytest.mark.parametrize('remote_name', ['subdir/a', 'subdir/new/a'])
+    def test_worker_rechecks_swapped_parent(self, api_and_bucket, tmp_path, swap_at, remote_name):
         from b2sdk.v3 import B2Folder, LocalFolder, Synchronizer
         from b2sdk.v3.exception import UnsupportedFilename
 
         _, bucket = api_and_bucket
-        bucket.upload_bytes(b'replacement', 'subdir/a')
+        bucket.upload_bytes(b'replacement', remote_name)
         root = tmp_path / 'root'
         subdir = root / 'subdir'
         subdir.mkdir(parents=True)
@@ -240,6 +241,9 @@ class TestSyncDestinationContainment:
                     action.do_action(bucket, None)
         assert protected.read_bytes() == b'original outside content'
         assert not (outside / 'a.b2.sync.tmp').exists()
+        assert {path.name for path in outside.iterdir()} == {'a'}
+        if swap_at == 'after_save':
+            assert not list((root / 'original-subdir').rglob('*.b2.sync.tmp'))
 
     def test_download_action_refuses_existing_temporary_symlink(self, api_and_bucket, tmp_path):
         _, bucket = api_and_bucket
