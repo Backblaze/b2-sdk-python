@@ -83,6 +83,7 @@ jobs:
           name: dist
           path: ${{ steps.build.outputs.asset_path }}
           if-no-files-found: error
+          overwrite: true
       # actions-governance: replaced by Read the Changelog with awk; remove after a real run verifies the replacement
       # - name: Read the Changelog
       #   id: read-changelog
