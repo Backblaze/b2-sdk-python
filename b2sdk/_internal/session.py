@@ -124,13 +124,7 @@ class B2Session:
         realm_url = REALM_URLS.get(realm, realm)
         response = self.raw_api.authorize_account(realm_url, application_key_id, application_key)
         account_id = response['accountId']
-        api_info = response['apiInfo']
-        if 'storageApi' not in api_info:
-            raise UnexpectedCloudBehaviour(
-                'The key has no Storage API access: the authorization response contains no '
-                'storageApi. Use a key with storage access or contact support.'
-            )
-        storage_api_info = api_info['storageApi']
+        storage_api_info = self._get_storage_api_info(response)
 
         allowed = self._construct_allowed_dict(storage_api_info)
 
@@ -154,6 +148,16 @@ class B2Session:
             allowed=allowed,
             application_key_id=application_key_id,
         )
+
+    @staticmethod
+    def _get_storage_api_info(response):
+        api_info = response['apiInfo']
+        if 'storageApi' not in api_info:
+            raise UnexpectedCloudBehaviour(
+                'The key has no Storage API access: the authorization response contains no '
+                'storageApi. Use a key with storage access or contact support.'
+            )
+        return api_info['storageApi']
 
     @staticmethod
     def _validate_bucket_restrictions(allowed):

@@ -85,10 +85,9 @@ class TestB2Session:
         self.b2_session.account_info.set_auth_data.assert_not_called()
         self.b2_session.cache.clear.assert_not_called()
 
-    @pytest.mark.apiver(from_ver=2)
     @pytest.mark.parametrize('api_info', [{}, {'otherApi': {}}])
     def test_authorization_without_storage_api(self, api_info):
-        from b2sdk._internal.exception import B2Error
+        from apiver_deps_exception import B2Error
 
         self.b2_session.raw_api.authorize_account.return_value['apiInfo'] = api_info
         self.b2_session.account_info.is_same_account.return_value = False

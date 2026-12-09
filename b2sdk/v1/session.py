@@ -49,7 +49,7 @@ class B2Session(v2.B2Session):
         realm_url = self.account_info.REALM_URLS.get(realm, realm)
         response = self.raw_api.authorize_account(realm_url, application_key_id, application_key)
         account_id = response['accountId']
-        storage_api_info = response['apiInfo']['storageApi']
+        storage_api_info = self._get_storage_api_info(response)
 
         # `allowed` object has been deprecated in the v3 of the API, but we still
         # construct it artificially to avoid changes in all the reliant parts.
