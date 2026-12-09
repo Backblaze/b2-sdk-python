@@ -119,6 +119,9 @@ class B2Session:
         :param str realm: a realm to authorize account in (usually just "production")
         :param str application_key_id: :term:`application key ID`
         :param str application_key: user's :term:`application key`
+        :raises b2sdk._internal.exception.UnexpectedCloudBehaviour: if the authorization
+            response contains no ``storageApi`` section (e.g. an empty ``apiInfo``), meaning
+            the key cannot access the Storage API
         """
         # Authorize
         realm_url = REALM_URLS.get(realm, realm)
