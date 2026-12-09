@@ -22,7 +22,12 @@ from b2sdk._internal.api_config import DEFAULT_HTTP_API_CONFIG, B2HttpApiConfig
 from b2sdk._internal.b2http import B2Http
 from b2sdk._internal.cache import AbstractCache, AuthInfoCache, DummyCache
 from b2sdk._internal.encryption.setting import EncryptionSetting
-from b2sdk._internal.exception import InvalidAuthToken, RestrictedBucketMissing, Unauthorized
+from b2sdk._internal.exception import (
+    InvalidAuthToken,
+    RestrictedBucketMissing,
+    Unauthorized,
+    UnexpectedCloudBehaviour,
+)
 from b2sdk._internal.file_lock import BucketRetentionSetting, FileRetentionSetting, LegalHold
 from b2sdk._internal.raw_api import ALL_CAPABILITIES, REALM_URLS, LifecycleRule
 from b2sdk._internal.replication.setting import ReplicationConfiguration
@@ -114,12 +119,15 @@ class B2Session:
         :param str realm: a realm to authorize account in (usually just "production")
         :param str application_key_id: :term:`application key ID`
         :param str application_key: user's :term:`application key`
+        :raises b2sdk._internal.exception.UnexpectedCloudBehaviour: if the authorization
+            response contains no ``storageApi`` section (e.g. an empty ``apiInfo``), meaning
+            the key cannot access the Storage API
         """
         # Authorize
         realm_url = REALM_URLS.get(realm, realm)
         response = self.raw_api.authorize_account(realm_url, application_key_id, application_key)
         account_id = response['accountId']
-        storage_api_info = response['apiInfo']['storageApi']
+        storage_api_info = self._get_storage_api_info(response)
 
         allowed = self._construct_allowed_dict(storage_api_info)
 
@@ -143,6 +151,16 @@ class B2Session:
             allowed=allowed,
             application_key_id=application_key_id,
         )
+
+    @staticmethod
+    def _get_storage_api_info(response):
+        api_info = response['apiInfo']
+        if 'storageApi' not in api_info:
+            raise UnexpectedCloudBehaviour(
+                'The key has no Storage API access: the authorization response contains no '
+                'storageApi. Use a key with storage access or contact support.'
+            )
+        return api_info['storageApi']
 
     @staticmethod
     def _validate_bucket_restrictions(allowed):
