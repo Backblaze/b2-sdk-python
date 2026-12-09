@@ -22,7 +22,12 @@ from b2sdk._internal.api_config import DEFAULT_HTTP_API_CONFIG, B2HttpApiConfig
 from b2sdk._internal.b2http import B2Http
 from b2sdk._internal.cache import AbstractCache, AuthInfoCache, DummyCache
 from b2sdk._internal.encryption.setting import EncryptionSetting
-from b2sdk._internal.exception import InvalidAuthToken, RestrictedBucketMissing, Unauthorized
+from b2sdk._internal.exception import (
+    InvalidAuthToken,
+    RestrictedBucketMissing,
+    Unauthorized,
+    UnexpectedCloudBehaviour,
+)
 from b2sdk._internal.file_lock import BucketRetentionSetting, FileRetentionSetting, LegalHold
 from b2sdk._internal.raw_api import ALL_CAPABILITIES, REALM_URLS, LifecycleRule
 from b2sdk._internal.replication.setting import ReplicationConfiguration
@@ -119,7 +124,13 @@ class B2Session:
         realm_url = REALM_URLS.get(realm, realm)
         response = self.raw_api.authorize_account(realm_url, application_key_id, application_key)
         account_id = response['accountId']
-        storage_api_info = response['apiInfo']['storageApi']
+        api_info = response['apiInfo']
+        if 'storageApi' not in api_info:
+            raise UnexpectedCloudBehaviour(
+                'The key has no Storage API access: the authorization response contains no '
+                'storageApi. Use a key with storage access or contact support.'
+            )
+        storage_api_info = api_info['storageApi']
 
         allowed = self._construct_allowed_dict(storage_api_info)
 
