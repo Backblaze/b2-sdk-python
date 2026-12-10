@@ -20,6 +20,8 @@ Tooling is `nox` + `uv` (`pip install nox uv`). Sessions are defined in `noxfile
 - Lock file: `uv lock --check`. Dependency changes go through `uv add`/`uv lock`, never by hand.
 - Changelog fragment: `uv run --group release towncrier create -c 'Text.' +slug.fixed.md`.
 - Release: [README.release.md](README.release.md) (`nox -s make_release_commit -- X.Y.Z`).
+- A security or bug-fix patch ships first and alone, never with a breaking change; release the breaking
+  change separately.
 
 External tools:
 

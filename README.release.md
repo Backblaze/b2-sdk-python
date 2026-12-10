@@ -7,6 +7,9 @@ maintainer commits and tags by hand, and the *Continuous Delivery* workflow
 Nothing in the release is triggered by merging to `master`. Publishing begins only when a `v*` tag is
 pushed.
 
+A security or bug-fix patch never ships bundled with a breaking change. If both are ready, cut the patch
+release first and alone; the breaking change follows in its own release.
+
 ## Prerequisites
 
 * **A clean worktree.** `make_release_commit` aborts if `git diff --stat` reports anything. Note that
