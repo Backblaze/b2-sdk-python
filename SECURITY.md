@@ -32,6 +32,8 @@ You can also email **security@backblaze.com** if you cannot use GitHub Security 
 - Coordinated disclosure once a fix is available, shipped as a patch release with a changelog entry and a
   GitHub security advisory
 
+Per the release process, a security fix ships as its own release and is never combined with a breaking change — see [README.release.md](README.release.md).
+
 ## Scope
 
 In scope:
