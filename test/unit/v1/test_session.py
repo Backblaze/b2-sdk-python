@@ -25,6 +25,23 @@ class TestB2Session(TestBase):
         self.api.account_info = self.account_info
 
         self.raw_api = mock.MagicMock()
+        self.raw_api.authorize_account.return_value = {
+            'accountId': '6012deadbeef',
+            'apiInfo': {
+                'storageApi': {
+                    'apiUrl': 'https://api.example.com',
+                    'downloadUrl': 'https://download.example.com',
+                    's3ApiUrl': 'https://s3.example.com',
+                    'absoluteMinimumPartSize': 5_000_000,
+                    'recommendedPartSize': 100_000_000,
+                    'bucketId': None,
+                    'bucketName': None,
+                    'capabilities': ALL_CAPABILITIES.copy(),
+                    'namePrefix': None,
+                },
+            },
+            'authorizationToken': 'auth_token',
+        }
         self.raw_api.get_file_info_by_id.__name__ = 'get_file_info_by_id'
         self.raw_api.get_file_info_by_id.side_effect = ['ok']
 
